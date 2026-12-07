@@ -2,7 +2,7 @@ r"""
 Pipeline de Sincronización y Automatización Diaria ARES & GFS
 =============================================================
 Ejecuta la actualización diaria del pronóstico a 10 días:
-1. Detecta la corrida más reciente en \\DHI-FVJ2HGR\SalidasGFS (8:00 - 8:15 AM).
+1. Detecta la corrida más reciente en \\172.27.135.15\SalidasGFS (o Z:\) (8:00 - 8:15 AM).
 2. Limpia los archivos del horizonte anterior para mantener el repositorio limpio.
 3. Copia los archivos consolidados y de emisión a GITHUB_LOCAL/Salidas.
 4. Genera los 10 GPKG vectoriales, 10 CSVs de resumen y métricas de diagnóstico.
@@ -22,11 +22,13 @@ import subprocess
 from pathlib import Path
 from datetime import datetime
 
+from actualizar_pronostico import resolver_red_dir
+
 # Rutas base
 BASE_DIR = Path(__file__).resolve().parent
 SALIDAS_DIR = BASE_DIR / "Salidas"
 ROOT_SALIDAS_DIR = BASE_DIR.parent / "Salidas"
-RED_DIR = Path(r"\\DHI-FVJ2HGR\SalidasGFS")
+RED_DIR = resolver_red_dir()
 LOGS_DIR = BASE_DIR / "logs"
 
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
@@ -59,21 +61,26 @@ def configurar_logger():
 
 def esperar_acceso_red(logger, max_intentos=10, espera_seg=15):
     """Verifica acceso a la carpeta de red con reintentos si aún no está montada."""
-    logger.info(f"Verificando acceso a recurso de red: {RED_DIR}")
+    logger.info("Verificando acceso a recurso de red ARES/GFS...")
     for intento in range(1, max_intentos + 1):
-        if RED_DIR.exists():
-            logger.info(f"Conexión exitosa a {RED_DIR} (intento {intento}/{max_intentos})")
-            return True
-        logger.warning(f"Intento {intento}/{max_intentos}: no se pudo acceder a {RED_DIR}. Reintentando en {espera_seg}s...")
+        red_dir = resolver_red_dir()
+        try:
+            if red_dir.exists():
+                logger.info(f"Conexión exitosa a {red_dir} (intento {intento}/{max_intentos})")
+                return red_dir
+        except OSError as exc:
+            logger.warning(f"Error de red al consultar {red_dir}: {exc}")
+        logger.warning(f"Intento {intento}/{max_intentos}: no se pudo acceder a {red_dir}. Reintentando en {espera_seg}s...")
         time.sleep(espera_seg)
-    return False
+    return None
 
 
-def detectar_emision_red(logger):
+def detectar_emision_red(logger, red_dir=None):
     """Encuentra la corrida más reciente en la carpeta de red."""
-    candidatos = sorted(RED_DIR.glob("grillaPISCO_pronostico_emision_*.gpkg"), reverse=True)
+    ruta_red = Path(red_dir) if red_dir is not None else resolver_red_dir()
+    candidatos = sorted(ruta_red.glob("grillaPISCO_pronostico_emision_*.gpkg"), reverse=True)
     if not candidatos:
-        logger.error("No se encontró ningún archivo 'grillaPISCO_pronostico_emision_*.gpkg' en la red.")
+        logger.error(f"No se encontró ningún archivo 'grillaPISCO_pronostico_emision_*.gpkg' en {ruta_red}.")
         return None, None
     
     archivo_base = candidatos[0]
@@ -258,12 +265,13 @@ def ejecutar_cron_completo(force=False):
     t_inicio_total = time.time()
     
     # 1. Comprobar red
-    if not esperar_acceso_red(logger):
+    red_dir = esperar_acceso_red(logger)
+    if not red_dir:
         logger.error("No se pudo conectar a la carpeta de red tras varios intentos. Finalizando con error.")
         return 1
         
     # 2. Detectar última emisión
-    fecha_emision, archivo_base = detectar_emision_red(logger)
+    fecha_emision, archivo_base = detectar_emision_red(logger, red_dir)
     if not fecha_emision:
         logger.error("No se detectó ninguna corrida válida. Abortando.")
         return 1

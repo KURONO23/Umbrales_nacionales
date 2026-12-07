@@ -2,7 +2,7 @@ r"""
 Módulo Integrador y Extractor de Pronósticos ARES y GFS a 10 Días
 =================================================================
 Extrae y sincroniza automáticamente todas las salidas del pronóstico GFS y del modelo
-hidrológico ARES desde el repositorio de red (\\DHI-FVJ2HGR\SalidasGFS) o local hacia Salidas/.
+hidrológico ARES desde el repositorio de red (\\172.27.135.15\SalidasGFS o Z:\) o local hacia Salidas/.
 
 Extrae día a día (1 a 10 días):
 1. grillaPISCO_prob_{fecha}.gpkg (Capa vectorial para PyDeck y mapa de calor)
@@ -34,7 +34,11 @@ from rasterio.transform import Affine
 
 BASE_DIR = Path(__file__).resolve().parent
 SALIDAS_DIR = BASE_DIR / "Salidas"
-RED_DIR = Path(r"\\DHI-FVJ2HGR\SalidasGFS")
+RED_DIRS_DEFAULT = [
+    r"\\172.27.135.15\SalidasGFS",
+    r"Z:\\",
+    r"\\DHI-FVJ2HGR\SalidasGFS",
+]
 FTP_HOST_DEFAULT = "ftp.senamhi.gob.pe"
 FTP_BASE_DEFAULT = "HIDROLOGIA/GFS"
 
@@ -59,6 +63,28 @@ def load_env_file(env_path: Path):
 
 
 load_env_file(BASE_DIR / ".env")
+
+
+def resolver_red_dir() -> Path:
+    """Devuelve la primera ruta de red accesible para las salidas ARES/GFS."""
+    candidatos = []
+    env_dir = os.getenv("ARES_RED_DIR", "").strip()
+    if env_dir:
+        candidatos.extend([c.strip() for c in env_dir.split(";") if c.strip()])
+    for default in RED_DIRS_DEFAULT:
+        if default not in candidatos:
+            candidatos.append(default)
+    for ruta in candidatos:
+        p = Path(ruta)
+        try:
+            if p.exists():
+                return p
+        except OSError:
+            continue
+    return Path(candidatos[0])
+
+
+RED_DIR = resolver_red_dir()
 
 # Geotransform estándar de grilla PISCO (0.1 deg, origen -81.4, 2.0)
 PISCO_TRANSFORM = Affine(0.1, 0.0, -81.4, 0.0, -0.1, 2.0)
@@ -245,8 +271,8 @@ def exportar_ant_log_rasters(gdf_base, df_prob, destino):
         print(f" [AVISO] Error al rasterizar ant_log: {e}")
 
 
-def sincronizar_pronosticos(origen=RED_DIR, destino=SALIDAS_DIR):
-    origen = Path(origen)
+def sincronizar_pronosticos(origen=None, destino=SALIDAS_DIR):
+    origen = Path(origen) if origen is not None else resolver_red_dir()
     destino = Path(destino)
     destino.mkdir(parents=True, exist_ok=True)
 
